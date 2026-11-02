@@ -30,7 +30,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o flux-agent ./cmd/flux-agent
 
 参考 `config.example.json`；真实配置权限应为 600。正式面板地址使用 WSS/HTTPS；
 `allowInsecure` 仅用于隔离测试。离线安装器使用 `--engine kernel` 或 `--engine gost`，并固定校验发布包。
-安装、升级、维护和卸载可能暂停业务，需另行安排发布窗口；本次实现未部署线上。
+安装、升级、维护和卸载可能暂停业务，请安排维护窗口。
 
 ## 验证
 
