@@ -7,6 +7,7 @@
 | 你要做什么 | 看这里 |
 |---|---|
 | 安装面板 | 本页下面的步骤 |
+| 升级已有 Go 面板 | [升级步骤](#升级已有-go-面板) |
 | 安装转发节点 | [节点安装](node-agent/README.md) |
 | 从旧版本迁移 | [存量迁移](deploy/migrate-existing.md)，含可复制给 AI 助手的提示词 |
 
@@ -36,7 +37,7 @@ cd flux-panel
 
 新装使用默认端口即可，不需要先手填 `.env`。域名解析、HTTPS 反向代理，以及登录后在“网站配置”填写面板地址，仍需按下面步骤完成。
 
-**这条命令用于新装。已有账号和数据库的用户先看 [迁移说明](deploy/migrate-existing.md)，不要用新装代替迁移。**
+**这条命令用于新装。已有 Go 面板按下方升级步骤操作，原版用户先看 [迁移说明](deploy/migrate-existing.md)。**
 
 ### 3. 配置域名访问
 
@@ -63,7 +64,30 @@ cd flux-panel
 ./panel_install.sh backup     # 备份本脚本创建的内置数据库
 ```
 
-端口和数据库参数保存在 `.env`，变量说明见 [.env.example](.env.example)。外部数据库使用自己的备份方式；已有安装升级也按 [迁移说明](deploy/migrate-existing.md) 处理。
+端口和数据库参数保存在 `.env`，变量说明见 [.env.example](.env.example)。外部数据库使用自己的备份方式。
+
+## 升级已有 Go 面板
+
+以下适用于本页默认脚本安装的 Go 面板。在原安装目录执行，先备份数据库并保留升级前的两个镜像。
+
+```sh
+./panel_install.sh backup
+docker tag flux-panel-go:local flux-panel-go:before-update
+docker tag flux-panel-frontend:local flux-panel-frontend:before-update
+git pull --ff-only
+./panel_install.sh update
+```
+
+SQL 备份保存在 `backups/`。脚本先构建镜像，再短暂停止面板、更新数据库结构并启动。完成后用原账号登录，检查节点在线、规则和累计流量。节点转发继续运行，节点程序的更新见 [节点文档](node-agent/README.md#更新已有统一-agent)。
+
+需要回退面板程序时，可使用刚保留的镜像恢复。
+
+```sh
+PANEL_IMAGE=flux-panel-go:before-update FRONTEND_IMAGE=flux-panel-frontend:before-update \
+  docker compose -p flux-panel -f docker-compose.yml up -d --no-deps --no-build --wait backend frontend
+```
+
+这一步继续使用当前数据库。涉及配置或数据库结构不兼容的版本，按对应版本说明处理。使用自定义镜像、Compose 或外部数据库的部署，沿用原部署参数。从原版原地迁移的部署按 [迁移文档中的更新步骤](deploy/migrate-existing.md#后续更新面板) 操作。
 
 ## 性能介绍
 
