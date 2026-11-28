@@ -95,6 +95,9 @@ func (s Spec) Normalize() (Spec, error) {
 	if s.SchemaVersion != 0 && s.SchemaVersion != 1 && s.SchemaVersion != 2 {
 		return s, fmt.Errorf("unsupported ForwardSpec schema version")
 	}
+	if s.AdvancedOptions != nil && s.TargetFamily != "" {
+		return s, fmt.Errorf("target family requires an advanced ForwardSpec")
+	}
 	if s.AdvancedOptions != nil && s.trafficPolicy() != (TrafficPolicy{}) {
 		return s, fmt.Errorf("traffic options require ForwardSpec schema 4")
 	}

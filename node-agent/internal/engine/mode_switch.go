@@ -43,6 +43,9 @@ func (m *Manager) SubmitModeSwitch(r ModeRequest) (ModeSwitch, error) {
 		if s.Deleted {
 			continue
 		}
+		if r.Mode == "kernel" && s.ipv6ToIPv4() {
+			return old, fmt.Errorf("%s: remove the IPv6 to IPv4 target setting before switching to native nftables", s.ID)
+		}
 		if r.Mode == "gost" {
 			if e := k.Gost.validate(s); e != nil {
 				return old, e

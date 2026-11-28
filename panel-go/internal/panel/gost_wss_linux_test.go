@@ -89,7 +89,10 @@ func TestUnchangedGostWSSControlAndActualTCPUDP(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	tunnel := f.seedTunnel(node, "gost")
-	f.post(t, "/api/v1/forward/create", M{"name": "wss-real-gost", "tunnelId": tunnel, "inPort": port, "remoteAddr": join("127.0.0.1", targetPort)})
+	// Model an existing rule from a legacy deployment, before new writes were retired.
+	ruleID := f.seedForward(tunnel, 1)
+	f.store().update("forward", ruleID, M{"name": "wss-real-gost", "inPort": port, "remoteAddr": join("127.0.0.1", targetPort)})
+	f.p.applyForward(f.store(), f.store().get("forward", ruleID), false)
 	for _, network := range []string{"tcp", "udp"} {
 		c, e := net.DialTimeout(network, join("127.0.0.1", port), time.Second)
 		if e != nil {

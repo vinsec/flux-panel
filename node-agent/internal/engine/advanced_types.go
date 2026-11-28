@@ -15,6 +15,7 @@ type AdvancedOptions struct {
 	ProtocolFilter *ProtocolFilter `json:"protocolFilter,omitempty"`
 	Listeners      []Listener      `json:"listeners,omitempty"`
 	Targets        []Target        `json:"targets,omitempty"`
+	TargetFamily   string          `json:"targetFamily,omitempty"`
 	Selection      string          `json:"selection,omitempty"`
 	DNS            DNSPolicy       `json:"dnsPolicy,omitempty"`
 	Health         HealthPolicy    `json:"health,omitempty"`
@@ -120,11 +121,15 @@ func (s Spec) preserveSource() bool {
 func requiredStateFormat(rules map[string]Spec) int {
 	version := 3
 	for _, s := range rules {
+		if !s.Deleted && s.ipv6ToIPv4() {
+			return 9
+		}
 		if s.SchemaVersion == 5 {
-			return 7
+			version = max(version, 7)
+			continue
 		}
 		if s.SchemaVersion == 4 {
-			version = 5
+			version = max(version, 5)
 			continue
 		}
 		if s.Advanced() && version < 4 {
@@ -373,6 +378,16 @@ func (s Spec) validateAdvanced() error {
 	if len(s.Listeners) == 0 || len(s.Targets) == 0 {
 		return fmt.Errorf("advanced spec requires listeners and targets")
 	}
+	if s.TargetFamily != "" {
+		if !s.ipv6ToIPv4() || !slices.ContainsFunc(s.Listeners, func(l Listener) bool { return l.Family == "ipv6" }) {
+			return fmt.Errorf("targetFamily ipv4 requires an IPv6 listener")
+		}
+		for _, target := range s.Targets {
+			if target.Endpoint.Kind == "ip" && target.Endpoint.Family != "ipv4" {
+				return fmt.Errorf("targetFamily ipv4 requires IPv4 addresses or hostnames")
+			}
+		}
+	}
 	for _, t := range s.Targets {
 		if t.Endpoint.Kind == "ip" {
 			if err := s.validateLocalTargetOptions(t.Endpoint.Host, t.Endpoint.Family); err != nil {
@@ -388,6 +403,10 @@ func (s Spec) validateAdvanced() error {
 		}
 	}
 	return nil
+}
+
+func (s Spec) ipv6ToIPv4() bool {
+	return s.AdvancedOptions != nil && s.TargetFamily == "ipv4"
 }
 
 func (s Spec) Paths() []ResolvedTarget {
@@ -431,7 +450,7 @@ func desiredNetworkDigest(s Spec) string {
 	if !s.Advanced() {
 		return digest([]any{s.ListenIP, s.ListenPort, s.TargetIP, s.TargetPort})
 	}
-	return digest([]any{s.SchemaVersion, s.Listeners, s.Targets, s.Selection, s.Egress, s.Traffic, s.ProtocolFilter})
+	return digest([]any{s.SchemaVersion, s.Listeners, s.Targets, s.Selection, s.Egress, s.Traffic, s.ProtocolFilter, s.TargetFamily})
 }
 func allNumericTargets(s Spec) bool {
 	for _, t := range s.Targets {

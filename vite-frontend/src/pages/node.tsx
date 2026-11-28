@@ -554,6 +554,7 @@ export default function NodePage() {
         ip: ipString
       };
       delete (submitData as any).ipString;
+      delete (submitData as any).forwardingMode;
       
       const apiCall = isEdit ? updateNode : createNode;
       const data = isEdit ? submitData : { 
@@ -674,7 +675,7 @@ export default function NodePage() {
                   <div className="flex justify-between items-start w-full">
                     <div className="flex-1 min-w-0">
                       <h3 className="font-semibold text-foreground truncate text-sm">{node.name}</h3>
-                      <p className="text-xs text-default-500 truncate">{node.serverIp} · {node.engine === "kernel" ? (node.kernelBackend === "nftables" ? (node.forwardingMode==='gost' ? "统一 Agent / 受管 GOST" : "统一 Agent / 原生 nftables") : "内核 / 旧 iptables 节点需迁移") : "GOST"}</p>
+                      <p className="text-xs text-default-500 truncate">{node.serverIp} · {node.engine === "kernel" ? (node.kernelBackend === "nftables" ? (node.forwardingMode==='gost' ? "统一 Agent / 受管 GOST" : "统一 Agent / 原生 nftables") : "内核 / 旧 iptables 节点需迁移") : "旧 GOST 记录"}</p>
                     </div>
                     <div className="flex items-center gap-1.5 ml-2">
                       <Chip 
@@ -824,6 +825,7 @@ export default function NodePage() {
                         variant="flat"
                         color="success"
                         onPress={() => handleCopyInstallCommand(node)}
+                        isDisabled={node.engine !== "kernel"}
                         isLoading={node.copyLoading}
                         className="flex-1 min-h-8"
                       >
@@ -834,6 +836,7 @@ export default function NodePage() {
                         variant="flat"
                         color="primary"
                         onPress={() => handleEdit(node)}
+                        isDisabled={node.engine !== "kernel"}
                         className="flex-1 min-h-8"
                       >
                         编辑
@@ -868,13 +871,7 @@ export default function NodePage() {
             <ModalHeader>{dialogTitle}</ModalHeader>
             <ModalBody>
               <div className="space-y-4">
-                <Select label="节点程序" selectedKeys={[form.engine]} isDisabled={isEdit} disallowEmptySelection
-                  onSelectionChange={(keys) => setForm(prev => ({...prev, engine: Array.from(keys)[0] as string, http: 0, tls: 0, socks: 0}))}
-                  description={isEdit?undefined:"创建后可切换转发模式"}>
-                  <SelectItem key="gost">独立 GOST（旧版兼容）</SelectItem>
-                  <SelectItem key="kernel">统一 Agent（nftables / GOST 可切换）</SelectItem>
-                </Select>
-                {form.engine === 'kernel' && !isEdit && <Select label="初始转发模式" selectedKeys={[form.forwardingMode]} disallowEmptySelection onSelectionChange={keys=>setForm(prev=>({...prev,forwardingMode:String(Array.from(keys)[0])}))} description="隧道继承此模式">
+                {!isEdit && <Select label="初始转发模式" selectedKeys={[form.forwardingMode]} disallowEmptySelection onSelectionChange={keys=>setForm(prev=>({...prev,forwardingMode:String(Array.from(keys)[0])}))} description="隧道继承此模式">
                   <SelectItem key="kernel">原生 nftables</SelectItem><SelectItem key="gost">受管 GOST</SelectItem>
                 </Select>}
                 {isEdit && nodeList.find(node=>node.id===form.id) && <NodeModeSwitch

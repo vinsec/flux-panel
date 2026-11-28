@@ -8,6 +8,7 @@ export interface EngineOptions {
   protocolFilter?: {http?:boolean;tls?:boolean;socks?:boolean;unknown:"allow"};
   listeners?: {host:string;port:number;protocol:string}[];
   targets?: {endpoint:{host:string;port:number};weight:number}[];
+  targetFamily?: "ipv4";
   selection?: string;
   dnsPolicy?: {failClosed?:boolean;staleMillis?:number;drainMillis?:number};
   health?: {protocol:string;port?:number;intervalMillis?:number;timeoutMillis?:number;rise?:number;fall?:number;payload?:string;expected?:string};
@@ -22,11 +23,17 @@ export function parseForwardEndpoint(address:string):{host:string;port:number}{
   else {const split=value.lastIndexOf(':');if(split<1||value.slice(0,split).includes(':'))throw new Error('目标必须为 域名:端口 或 [IPv6]:端口');host=value.slice(0,split).toLowerCase().replace(/\.$/,'');portText=value.slice(split+1);if(!host||host.length>253||host.split('.').some(label=>!label.match(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/)))throw new Error('目标域名格式无效');if(/^[0-9.]+$/.test(host)&& (host.split('.').length!==4||host.split('.').some(p=>!p.match(/^(0|[1-9][0-9]{0,2})$/)||Number(p)>255)))throw new Error('IPv4 地址格式无效');}
   const port=Number(portText);if(!portText.match(/^[0-9]+$/)||!Number.isInteger(port)||port<1||port>65535)throw new Error('目标端口必须为 1–65535');return {host,port};
 }
-export function engineOptionsForSubmit(value:string|undefined,remote:string,port:number|null,features:EngineFeatures):string|undefined {
+export function engineOptionsForSubmit(value:string|undefined,remote:string,port:number|null,features:EngineFeatures,tcpHost?:string,udpHost?:string):string|undefined {
   const options=readEngineOptions(value);const addresses=remote.split(/[\n,]/).map(s=>s.trim()).filter(Boolean);const endpoints=addresses.map(parseForwardEndpoint);
   if(endpoints.some(e=>e.host.includes(':'))&&!features.ipv6)throw new Error('当前节点未提供 IPv6 能力');
   if(endpoints.some(e=>!e.host.includes(':')&&!/^[0-9.]+$/.test(e.host))&&!features.dns)throw new Error('当前节点未提供域名解析能力');
   if(endpoints.length>1&&!features.multiTarget)throw new Error('当前节点未提供多目标能力');
+  if(options.targetFamily){
+    if(!features.crossFamily)throw new Error('IPv6 入站转 IPv4 目标需要支持此功能的受管 GOST 节点');
+    if(endpoints.some(e=>e.host.includes(':')))throw new Error('请选择 IPv4 地址或有 A 记录的域名');
+    const hosts=options.listeners?.map(l=>l.host)??[tcpHost,udpHost];
+    if(!hosts.some(host=>host?.includes(':')))throw new Error('此选项需要 IPv6 监听地址');
+  }
   if(options.listeners){if(!port)throw new Error('自定义监听需要填写入口端口');if(!features.independentProtocols)throw new Error('当前节点不支持独立监听');if(!options.listeners.some(l=>l.port===port))throw new Error('至少一项监听必须使用入口端口');for(const l of options.listeners){parseForwardEndpoint(`${l.host.includes(':')?'['+l.host+']':l.host}:${l.port}`);if(l.host.includes(':')&&!features.ipv6)throw new Error('当前节点未提供 IPv6 能力');}}
   if(options.targets){let total=0;options.targets=endpoints.map((endpoint,i)=>{const weight=options.targets?.[i]?.weight||1;if(!Number.isInteger(weight)||weight<1||weight>32)throw new Error('权重必须为 1–32 的整数');total+=weight;return {endpoint,weight}});if(total>32)throw new Error('目标权重之和不能超过 32');}
   if(options.egress&&!features.interfaceRouting)throw new Error('当前节点不支持出口策略');if(options.bandwidth&&!features.shaping)throw new Error('当前节点不支持平滑限速');if(options.health&&!features.multiTarget)throw new Error('当前节点不支持健康检查');
@@ -42,6 +49,15 @@ export default function AdvancedForwardFields({value,onChange,features,port,remo
   return <details className="rounded-xl border border-default-200 p-4">
     <summary className="cursor-pointer text-sm font-semibold">高级设置</summary>
     <div className="mt-4 space-y-4">
+    {(features.crossFamily || options.targetFamily)&&<Select
+      label="目标地址族"
+      selectedKeys={[options.targetFamily || 'auto']}
+      disallowEmptySelection
+      onSelectionChange={keys=>set('targetFamily',Array.from(keys)[0]==='ipv4'?'ipv4':undefined)}
+    >
+      <SelectItem key="auto">随监听地址族</SelectItem>
+      <SelectItem key="ipv4">IPv4（域名查询 A 记录）</SelectItem>
+    </Select>}
     {features.independentProtocols&&<>
       <Switch size="sm" isSelected={!!options.listeners} onValueChange={enabled=>set('listeners',enabled?[{host:tcpHost,port:port||0,protocol:'tcp'},{host:udpHost,port:port||0,protocol:'udp'}]:undefined)}>自定义 TCP/UDP 监听</Switch>
       {options.listeners&&<div className="space-y-2">

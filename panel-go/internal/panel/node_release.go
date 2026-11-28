@@ -29,6 +29,10 @@ func loadNodeRelease(directory string) (*nodeRelease, error) {
 	r.manifestSHA = hex.EncodeToString(sum[:])
 	for _, line := range strings.Split(strings.TrimSpace(string(manifest)), "\n") {
 		parts := strings.Fields(line)
+		if len(parts) == 2 && retiredNodeReleaseAsset(parts[1]) {
+			// Previously bundled manifests remain readable during panel upgrades.
+			continue
+		}
 		if len(parts) != 2 || !hashPattern.MatchString(parts[0]) || !nodeReleaseAssetName(parts[1]) || r.files[parts[1]] {
 			return nil, fmt.Errorf("invalid node package manifest")
 		}
@@ -63,10 +67,14 @@ func loadNodeRelease(directory string) (*nodeRelease, error) {
 
 func nodeReleaseAssetName(name string) bool {
 	switch name {
-	case "install.sh", "SHA256SUMS", "release.json", "gost-wss-evidence.json", "flux-agent.service", "flux-kernel.service", "flux-agent-tmpfiles.conf", "flux-kernel-local-shaping.conf", "flux-local-shaping-prepare.service", "flux-agent-linux-amd64", "flux-agent-linux-arm64", "gost-managed-linux-amd64", "gost-managed-linux-arm64", "gost-linux-amd64", "gost-linux-arm64":
+	case "install.sh", "SHA256SUMS", "release.json", "flux-agent.service", "flux-kernel.service", "flux-agent-tmpfiles.conf", "flux-kernel-local-shaping.conf", "flux-local-shaping-prepare.service", "flux-agent-linux-amd64", "flux-agent-linux-arm64", "gost-managed-linux-amd64", "gost-managed-linux-arm64":
 		return true
 	}
 	return false
+}
+
+func retiredNodeReleaseAsset(name string) bool {
+	return name == "gost-linux-amd64" || name == "gost-linux-arm64" || name == "gost-wss-evidence.json"
 }
 
 // Public downloads contain programs only; credentials stay in the authenticated

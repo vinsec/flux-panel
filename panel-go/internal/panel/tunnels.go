@@ -16,7 +16,7 @@ func (p *Panel) tunnelAPI(s store, c, b M, action string) any {
 		var once sync.Once
 		unlockNames := func() { once.Do(p.tunnelNames.Unlock) }
 		defer unlockNames()
-		engine := normalizeEngine(b["engine"])
+		requireUnifiedEngine(b["engine"])
 		m := pick(b, "name flow trafficRatio protocol tcpListenAddr udpListenAddr interfaceName")
 		defaults(m, M{"trafficRatio": 1, "tcpListenAddr": "0.0.0.0", "udpListenAddr": "0.0.0.0"})
 		if s.one("SELECT id FROM tunnel WHERE name=? AND id<>?", b["name"], num(id)) != nil {
@@ -28,48 +28,33 @@ func (p *Panel) tunnelAPI(s store, c, b M, action string) any {
 			if num(n["status"]) != 1 {
 				fail("入口节点当前离线，请确保节点正常运行")
 			}
-			if engine != normalizeEngine(n["engine"]) {
-				fail("隧道与入口节点的转发引擎不匹配")
-			}
-			if engine == "kernel" {
-				nativeNode(n)
-			}
+			requireUnifiedRecord(n)
+			nativeNode(n)
 			m["inNodeId"] = n["id"]
 			m["inIp"] = n["ip"]
-			m["engine"] = engine
+			m["engine"] = "kernel"
 			m["type"] = b["type"]
 			m["createdTime"] = now()
 			m["updatedTime"] = now()
 			m["status"] = 1
-			if num(b["type"]) == 1 {
-				m["outNodeId"] = n["id"]
-				m["outIp"] = n["serverIp"]
-				delete(m, "protocol")
-			} else {
-				require(b, "outNodeId protocol")
-				if num(b["outNodeId"]) == num(n["id"]) {
-					fail("隧道转发模式下，入口和出口不能是同一个节点")
-				}
-				out := found(s.get("node", b["outNodeId"]), "出口节点不存在")
-				if num(out["status"]) != 1 {
-					fail("出口节点当前离线，请确保节点正常运行")
-				}
-				m["outNodeId"] = out["id"]
-				m["outIp"] = out["serverIp"]
+			if num(b["type"]) != 1 {
+				fail("统一 Agent 仅支持端口转发")
 			}
+			m["outNodeId"] = n["id"]
+			m["outIp"] = n["serverIp"]
+			delete(m, "protocol")
 		} else {
 			t = found(s.get("tunnel", id), "隧道不存在")
-			if engine != normalizeEngine(t["engine"]) {
-				fail("隧道引擎不可原地切换，请新建隧道迁移")
-			}
+			requireUnifiedRecord(t)
 			m["updatedTime"] = now()
 		}
-		kind := num(b["type"])
-		if t != nil {
-			kind = num(t["type"])
+		if strings.TrimSpace(str(m["interfaceName"])) != "" {
+			fail("请在转发规则中配置出口网卡")
 		}
-		if engine == "kernel" && (kind != 1 || !ipv4(str(m["tcpListenAddr"])) || str(m["tcpListenAddr"]) != str(m["udpListenAddr"]) || strings.TrimSpace(str(m["interfaceName"])) != "") {
-			fail("kernel schema1 需要相同的 IPv4 监听地址，且不支持指定网卡")
+		for _, key := range []string{"tcpListenAddr", "udpListenAddr"} {
+			if str(endpoint(join(str(m[key]), 1))["kind"]) != "ip" {
+				fail("监听地址必须是 IPv4 或 IPv6")
+			}
 		}
 		if action == "create" {
 			s.insert("tunnel", m)
@@ -79,6 +64,16 @@ func (p *Panel) tunnelAPI(s store, c, b M, action string) any {
 		for _, k := range []string{"tcpListenAddr", "udpListenAddr", "protocol", "interfaceName"} {
 			if str(t[k]) != str(m[k]) {
 				changed = true
+			}
+		}
+		if changed {
+			proposed := pick(m, "tcpListenAddr udpListenAddr")
+			proposed["engine"] = "kernel"
+			for _, f := range s.rows("SELECT id,in_port,remote_addr,engine_options FROM forward WHERE tunnel_id=? AND engine_options IS NOT NULL", id) {
+				o := options(str(f["engineOptions"]))
+				if o["targetFamily"] == "ipv4" && !hasIPv6Listener(listeners(f, proposed, o)) {
+					fail("隧道上有 IPv6 转 IPv4 规则，请保留 IPv6 监听")
+				}
 			}
 		}
 		s.update("tunnel", id, m)
@@ -123,14 +118,14 @@ func (p *Panel) tunnelAPI(s store, c, b M, action string) any {
 		s.remove("tunnel", id)
 		return "隧道删除成功"
 	case "user/tunnel":
-		query := "SELECT t.id,t.name,t.in_ip ip,t.type,t.protocol,n.port_sta inNodePortSta,n.port_end inNodePortEnd FROM tunnel t JOIN node n ON n.id=t.in_node_id WHERE t.status=1"
+		query := "SELECT t.id,t.name,t.in_ip ip,t.type,t.protocol,n.port_sta inNodePortSta,n.port_end inNodePortEnd FROM tunnel t JOIN node n ON n.id=t.in_node_id WHERE t.status=1 AND t.engine='kernel' AND n.engine='kernel'"
 		if num(c["role_id"]) == 0 {
 			return s.rows(query)
 		}
 		return s.rows(query+" AND EXISTS(SELECT 1 FROM user_tunnel ut WHERE ut.tunnel_id=t.id AND ut.user_id=?)", c["sub"])
 	case "user/assign":
 		found(s.get("user", b["userId"]), "用户不存在")
-		found(s.get("tunnel", b["tunnelId"]), "隧道不存在")
+		requireUnifiedRecord(found(s.get("tunnel", b["tunnelId"]), "隧道不存在"))
 		if s.one("SELECT id FROM user_tunnel WHERE user_id=? AND tunnel_id=?", b["userId"], b["tunnelId"]) != nil {
 			fail("该用户已拥有此隧道权限")
 		}
@@ -142,6 +137,7 @@ func (p *Panel) tunnelAPI(s store, c, b M, action string) any {
 		return s.rows("SELECT ut.*,t.name tunnelName,t.flow tunnelFlow,t.in_ip,t.out_ip,t.type,t.protocol,sl.name speedLimitName,sl.speed FROM user_tunnel ut LEFT JOIN tunnel t ON ut.tunnel_id=t.id LEFT JOIN speed_limit sl ON ut.speed_id=sl.id WHERE ut.user_id=? ORDER BY ut.id", b["userId"])
 	case "user/update":
 		old := found(s.get("user_tunnel", id), "用户隧道权限不存在")
+		requireUnifiedRecord(found(s.get("tunnel", old["tunnelId"]), "隧道不存在"))
 		m := pick(b, "flow num flowResetTime expTime status")
 		m["speedId"] = b["speedId"]
 		s.update("user_tunnel", id, m)
@@ -264,9 +260,10 @@ func (p *Panel) limitAPI(s store, b M, action string) any {
 	case "list":
 		return s.rows("SELECT * FROM speed_limit")
 	case "tunnels":
-		return s.rows("SELECT * FROM tunnel")
+		return s.rows("SELECT * FROM tunnel WHERE engine='kernel'")
 	case "create", "update":
 		t := found(s.get("tunnel", b["tunnelId"]), "指定的隧道不存在")
+		requireUnifiedRecord(t)
 		if str(t["name"]) != str(b["tunnelName"]) {
 			fail("隧道名称与隧道ID不匹配")
 		}
@@ -283,40 +280,15 @@ func (p *Panel) limitAPI(s store, b M, action string) any {
 				}
 			}()
 		} else {
-			found(s.get("speed_limit", id), "限速规则不存在")
+			old := found(s.get("speed_limit", id), "限速规则不存在")
+			requireUnifiedRecord(found(s.get("tunnel", old["tunnelId"]), "隧道不存在"))
 		}
 		node := num(t["inNodeId"])
-		if normalizeEngine(t["engine"]) == "kernel" {
-			p.requireCapability(node, "shaping")
-			if action == "update" {
-				s.update("speed_limit", id, m)
-			}
-			p.queueReconcile(node)
-		} else {
-			kind := "AddLimiters"
-			if action == "update" {
-				kind = "UpdateLimiters"
-			}
-			rate := gostRate(num(b["speed"]))
-			data := M{"name": str(id), "limits": []string{"$ " + rate + "MB " + rate + "MB"}}
-			var payload any = data
-			if action == "update" {
-				payload = M{"limiter": str(id), "data": data}
-			}
-			reply := p.rpc(node, payload, kind)
-			if strings.Contains(str(reply["message"]), "not found") {
-				reply = p.rpc(node, data, "AddLimiters")
-			}
-			if str(reply["message"]) != "OK" {
-				if action == "create" {
-					s.remove("speed_limit", id)
-				}
-				fail(str(reply["message"]))
-			}
-			if action == "update" {
-				s.update("speed_limit", id, m)
-			}
+		p.requireCapability(node, "shaping")
+		if action == "update" {
+			s.update("speed_limit", id, m)
 		}
+		p.queueReconcile(node)
 		if action == "create" {
 			return nil
 		}

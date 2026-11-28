@@ -26,6 +26,9 @@ type NativeKernel struct {
 
 func (k *NativeKernel) Configured() (bool, error) { return k.Native.configured() }
 func (k *NativeKernel) ValidateSpec(s Spec) error {
+	if e := k.validateTargetMode(s); e != nil {
+		return e
+	}
 	if k.Gost != nil && k.Mode == "gost" {
 		if e := k.Gost.validate(s); e != nil {
 			return e
@@ -35,6 +38,13 @@ func (k *NativeKernel) ValidateSpec(s Spec) error {
 		}
 	}
 	return k.P1.validate(s)
+}
+
+func (k *NativeKernel) validateTargetMode(s Spec) error {
+	if !s.Deleted && s.ipv6ToIPv4() && (k.Gost == nil || k.Mode != "gost") {
+		return fmt.Errorf("%s: IPv6 to IPv4 forwarding requires managed GOST mode", s.ID)
+	}
+	return nil
 }
 func ValidateCheckpointBackend(path string) error {
 	b, e := os.ReadFile(path)
@@ -282,6 +292,11 @@ func (k *NativeKernel) Apply(tables map[string]string) (failure error) {
 	if e != nil {
 		return e
 	}
+	for _, s := range plan {
+		if e = k.validateTargetMode(s); e != nil {
+			return e
+		}
+	}
 	if k.Gost != nil {
 		if k.Mode == "gost" {
 			projected, services, e := k.Gost.project(plan)
@@ -316,6 +331,11 @@ func (k *NativeKernel) CheckApply(tables map[string]string) error {
 	plan, e := decodePlan(tables)
 	if e != nil {
 		return e
+	}
+	for _, s := range plan {
+		if e = k.validateTargetMode(s); e != nil {
+			return e
+		}
 	}
 	if k.Gost != nil && k.Mode == "gost" {
 		plan, _, e = k.Gost.project(plan)

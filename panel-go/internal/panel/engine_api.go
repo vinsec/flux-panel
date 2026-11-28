@@ -80,7 +80,12 @@ func (p *Panel) engineAPI(s store, c, b M, action string) any {
 		}
 		m := M{"engine": t["engine"], "tcpListenAddr": t["tcpListenAddr"], "udpListenAddr": t["udpListenAddr"]}
 		if str(t["engine"]) == "kernel" {
-			m["node"] = p.capability(num(t["inNodeId"]))
+			n := found(s.get("node", t["inNodeId"]), "节点不存在")
+			info := p.capability(num(t["inNodeId"]))
+			if features := obj(obj(info["capabilities"])["features"]); len(features) > 0 {
+				features["crossFamily"] = str(n["forwardingMode"]) == "gost" && truth(features["managedGostIPv6ToIPv4"])
+			}
+			m["node"] = info
 		}
 		return m
 	case "forward-states":

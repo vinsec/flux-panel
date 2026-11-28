@@ -108,9 +108,9 @@ export default function TunnelPage() {
     inNodeId: null,
     outNodeId: null,
     protocol: 'tls',
-    engine: 'gost',
-    tcpListenAddr: '[::]',
-    udpListenAddr: '[::]',
+    engine: 'kernel',
+    tcpListenAddr: '0.0.0.0',
+    udpListenAddr: '0.0.0.0',
     interfaceName: '',
     flow: 1,
     trafficRatio: 1.0,
@@ -204,9 +204,9 @@ export default function TunnelPage() {
       inNodeId: null,
       outNodeId: null,
       protocol: 'tls',
-    engine: 'gost',
-      tcpListenAddr: '[::]',
-      udpListenAddr: '[::]',
+    engine: 'kernel',
+      tcpListenAddr: '0.0.0.0',
+      udpListenAddr: '0.0.0.0',
       interfaceName: '',
       flow: 1,
       trafficRatio: 1.0,
@@ -264,16 +264,6 @@ export default function TunnelPage() {
     } finally {
       setDeleteLoading(false);
     }
-  };
-
-  // 隧道类型改变时的处理
-  const handleTypeChange = (type: number) => {
-    setForm(prev => ({
-      ...prev,
-      type,
-      outNodeId: type === 1 ? null : prev.outNodeId,
-      protocol: type === 1 ? 'tls' : prev.protocol
-    }));
   };
 
   // 提交表单
@@ -538,6 +528,7 @@ export default function TunnelPage() {
                         variant="flat"
                         color="primary"
                         onPress={() => handleEdit(tunnel)}
+                        isDisabled={tunnel.engine !== "kernel"}
                         className="flex-1 min-h-8"
                         startContent={
                           <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
@@ -633,36 +624,9 @@ export default function TunnelPage() {
                       variant="bordered"
                     />
                     
-                    <Select label="转发引擎" selectedKeys={[form.engine]} isDisabled={isEdit} disallowEmptySelection
-                      onSelectionChange={(keys) => {
-                        const engine=Array.from(keys)[0] as string;
-                        setForm(prev=>({...prev,engine,inNodeId:null,type:1,outNodeId:null,tcpListenAddr:engine==='kernel'?'0.0.0.0':'[::]',udpListenAddr:engine==='kernel'?'0.0.0.0':'[::]',interfaceName:''}));
-                      }} >
-                      <SelectItem key="gost">GOST</SelectItem>
-                      <SelectItem key="kernel">统一 Agent（继承节点模式）</SelectItem>
-                    </Select>
-                    <Select
-                      label="隧道类型"
-                      placeholder="请选择隧道类型"
-                      selectedKeys={[form.type.toString()]}
-                      onSelectionChange={(keys) => {
-                        const selectedKey = Array.from(keys)[0] as string;
-                        if (selectedKey) {
-                          handleTypeChange(parseInt(selectedKey));
-                        }
-                      }}
-                      isInvalid={!!errors.type}
-                      errorMessage={errors.type}
-                      variant="bordered"
-                      isDisabled={isEdit}
-                    >
-                      <SelectItem key="1">端口转发</SelectItem>
-                      <SelectItem key="2" isDisabled={form.engine === "kernel"}>隧道转发</SelectItem>
-                    </Select>
-
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <Select
-                        description={form.engine === 'kernel' ? '按网络层包字节计量，包含协议开销；与 GOST 读写字节口径不同。' : '按 GOST 读写字节计量。'}
+                        description="按网络层包字节计量，包含协议开销。"
                         label="流量计算"
                         placeholder="请选择流量计算方式"
                         selectedKeys={[form.flow.toString()]}
@@ -719,7 +683,7 @@ export default function TunnelPage() {
                       variant="bordered"
                       isDisabled={isEdit}
                     >
-                      {nodes.filter(node => (node.engine || "gost") === form.engine).map((node) => (
+                      {nodes.filter(node => node.engine === "kernel").map((node) => (
                         <SelectItem 
                           key={node.id}
                           textValue={`${node.name} (${node.status === 1 ? '在线' : '离线'})`}
@@ -741,7 +705,7 @@ export default function TunnelPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <Input
                         label="TCP监听地址"
-                        placeholder="请输入TCP监听地址"
+                        placeholder="例如 0.0.0.0 或 ::"
                         value={form.tcpListenAddr}
                         onChange={(e) => setForm(prev => ({ ...prev, tcpListenAddr: e.target.value }))}
                         isInvalid={!!errors.tcpListenAddr}
@@ -756,7 +720,7 @@ export default function TunnelPage() {
 
                       <Input
                         label="UDP监听地址"
-                        placeholder="请输入UDP监听地址"
+                        placeholder="例如 0.0.0.0 或 ::"
                         value={form.udpListenAddr}
                         onChange={(e) => setForm(prev => ({ ...prev, udpListenAddr: e.target.value }))}
                         isInvalid={!!errors.udpListenAddr}

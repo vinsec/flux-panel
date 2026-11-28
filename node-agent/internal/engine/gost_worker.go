@@ -187,6 +187,7 @@ func (g *GostRunner) project(plan []Spec) ([]Spec, map[string]map[string]any, er
 		}
 		target.Listeners = s.ListenerList()
 		target.Targets = nil
+		target.TargetFamily = ""
 		target.Runtime = ResolutionState{Status: "ready"}
 		target.Selection = "fifo"
 		traffic := s.trafficPolicy()
@@ -213,8 +214,12 @@ func (g *GostRunner) project(plan []Spec) ([]Spec, map[string]map[string]any, er
 			target.Targets = append(target.Targets, Target{Endpoint: endpoint, Weight: 1})
 			target.Runtime.Targets = append(target.Runtime.Targets, ResolvedTarget{Host: host, Port: port, Family: family, Weight: 1, Healthy: true, AcceptNew: true, Origin: endpoint.String()})
 			nodes := []map[string]any{}
+			targetFamily := family
+			if s.ipv6ToIPv4() {
+				targetFamily = "ipv4"
+			}
 			for _, p := range s.Paths() {
-				if p.Family == family && p.Healthy && p.AcceptNew && p.RetiredAt == 0 {
+				if p.Family == targetFamily && p.Healthy && p.AcceptNew && p.RetiredAt == 0 {
 					for i := 0; i < max(1, p.Weight); i++ {
 						nodes = append(nodes, map[string]any{"name": fmt.Sprint("target-", len(nodes)), "addr": net.JoinHostPort(p.Host, strconv.Itoa(p.Port))})
 					}

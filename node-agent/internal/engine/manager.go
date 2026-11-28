@@ -60,7 +60,7 @@ func New(path string, k Kernel) (manager *Manager, err error) {
 	} else if !fresh {
 		return nil, e
 	}
-	if m.state.FormatVersion > 8 {
+	if m.state.FormatVersion > 9 {
 		return nil, fmt.Errorf("unsupported state format")
 	}
 	if _, ok := k.(*NativeKernel); ok {
@@ -1062,6 +1062,8 @@ func (m *Manager) Info() map[string]any {
 		switchable = k.Gost != nil
 	}
 	caps.Features["engineSwitch"] = switchable
+	caps.Features["managedGostIPv6ToIPv4"] = switchable
+	caps.Features["crossFamily"] = switchable && m.state.ForwardingMode == "gost"
 	caps.AgentVersion = AgentVersion
 	caps.Features["nativeNFTMap"] = m.state.KernelBackend == "nftables"
 	return map[string]any{"forwardingMode": m.state.ForwardingMode, "modeSwitch": m.state.EngineSwitch, "managedEngines": switchable, "kernelBackend": m.state.KernelBackend, "capacity": capacity, "lastAckAt": m.state.LastAckAt, "lastConnectedAt": m.state.LastConnectedAt, "strictCreditPolicy": m.state.StrictCredit, "bootId": m.state.BootID, "capabilities": caps, "epoch": m.state.Epoch, "generation": m.state.Generation, "blocked": m.blocked, "maintenancePending": m.state.MaintenancePending, "accountingBlocked": m.state.AccountingBlocked, "lastDurableAt": m.state.LastDurableAt, "recovery": m.state.Recovery}

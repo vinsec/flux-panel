@@ -100,3 +100,17 @@ func nativeNode(n M) {
 		fail("旧 iptables 节点需要迁移，不允许接管")
 	}
 }
+
+func requireUnifiedEngine(engine any) {
+	switch strings.TrimSpace(str(engine)) {
+	case "", "kernel", "iptables":
+	default:
+		fail("仅支持统一 Agent，旧版独立 GOST 节点需先迁移")
+	}
+}
+
+func requireUnifiedRecord(record M) {
+	if normalizeEngine(record["engine"]) != "kernel" {
+		fail("旧版独立 GOST 配置需先迁移为统一 Agent")
+	}
+}

@@ -382,65 +382,38 @@ func TestMissingServiceDoesNotSkipOtherCascadeCleanup(t *testing.T) {
 	}
 }
 
-func TestFailedGostRelayCreationCompensatesBothNodes(t *testing.T) {
-	f := setupDB(t)
-	entry, exit := f.seedNode("gost"), f.seedNode("gost")
-	f.store().update("node", exit, M{"serverIp": "10.203.2.2"})
-	inEvents := f.fakeNode(t, entry, func(e M) M {
-		if str(e["type"]) == "AddService" {
-			return M{"message": "listener busy"}
-		}
-		return nil
-	})
-	outEvents := f.fakeNode(t, exit)
-	tid := f.seedTunnel(entry, "gost")
-	f.store().update("tunnel", tid, M{"type": 2, "outNodeId": exit, "outIp": "10.203.2.2", "protocol": "tls"})
-	_, result, _ := f.request(t, "/api/v1/forward/create", M{"name": "failed-relay", "tunnelId": tid, "inPort": 18001, "remoteAddr": "10.203.2.2:18002"}, f.token)
-	if num(result["code"]) == 0 {
-		t.Fatal("failed relay reported success")
-	}
-	foundMain, foundChain, foundRemote := false, false, false
-	for len(inEvents) > 0 {
-		e := <-inEvents
-		if str(e["type"]) == "DeleteService" {
-			foundMain = true
-		}
-		if str(e["type"]) == "DeleteChains" {
-			foundChain = true
-		}
-	}
-	for len(outEvents) > 0 {
-		if str((<-outEvents)["type"]) == "DeleteService" {
-			foundRemote = true
-		}
-	}
-	if !foundMain || !foundChain || !foundRemote {
-		t.Fatal("partial relay components were left behind")
-	}
-	if num(f.store().one("SELECT COUNT(*) n FROM forward")["n"]) != 0 {
-		t.Fatal("failed creation retained a successful DB row")
-	}
-}
-func TestFailedGostUpdateStaysVisibleAndQuotaEnforced(t *testing.T) {
+func TestRetiredStandaloneGostConfigurationIsReadOnly(t *testing.T) {
 	f := setupDB(t)
 	node := f.seedNode("gost")
-	f.fakeNode(t, node, func(e M) M {
-		if str(e["type"]) == "UpdateService" {
-			return M{"message": "listener busy"}
-		}
-		return nil
-	})
 	tid := f.seedTunnel(node, "gost")
 	uid := f.seedUser()
 	f.seedPermission(tid, uid)
 	fid := f.seedForward(tid, uid)
-	_, r, _ := f.request(t, "/api/v1/forward/update", M{"id": fid, "userId": uid, "name": "update-failure", "tunnelId": tid, "inPort": 18001, "remoteAddr": "10.203.2.2:18003"}, f.token)
-	if num(r["code"]) == 0 || num(f.store().get("forward", fid)["status"]) != -1 {
-		t.Fatal("failed GOST update was shown as active success")
+	f.store().update("forward", fid, M{"inFlow": 123})
+	validNode := M{"id": node, "name": "legacy", "engine": "gost", "ip": "10.203.1.1", "serverIp": "10.203.1.1", "portSta": 18000, "portEnd": 18100}
+	for _, request := range []struct {
+		path string
+		body M
+	}{
+		{"node/create", validNode},
+		{"node/update", validNode},
+		{"node/install", M{"id": node}},
+		{"engine/switch-mode", M{"nodeId": node, "mode": "kernel", "id": "legacy"}},
+		{"tunnel/create", M{"name": "legacy", "engine": "gost", "inNodeId": node, "type": 1, "flow": 1}},
+		{"tunnel/create", M{"name": "legacy", "engine": "kernel", "inNodeId": node, "type": 1, "flow": 1}},
+		{"tunnel/update", M{"id": tid, "name": "legacy", "engine": "kernel", "flow": 1, "trafficRatio": 1, "protocol": "tls", "tcpListenAddr": "0.0.0.0", "udpListenAddr": "0.0.0.0"}},
+		{"forward/create", M{"name": "legacy", "tunnelId": tid, "inPort": 18001, "remoteAddr": "10.203.2.2:18002"}},
+		{"forward/update", M{"id": fid, "userId": uid, "name": "legacy", "tunnelId": tid, "inPort": 18001, "remoteAddr": "10.203.2.2:18002"}},
+		{"forward/resume", M{"id": fid}},
+	} {
+		_, response, _ := f.request(t, "/api/v1/"+request.path, request.body, f.token)
+		if num(response["code"]) == 0 || !strings.Contains(str(response["msg"]), "GOST") {
+			t.Fatalf("%s did not reject retired configuration explicitly: %v", request.path, response)
+		}
 	}
-	f.store().update("user", uid, M{"inFlow": (1 << 30) + 1})
-	if len(invalidQuotaRows(f.store(), uid)) != 1 {
-		t.Fatal("error-state live service escaped quota enforcement")
+	got := f.store().get("forward", fid)
+	if num(got["inFlow"]) != 123 || num(got["status"]) != 1 || str(f.store().get("node", node)["engine"]) != "gost" {
+		t.Fatal("retirement changed existing configuration or usage")
 	}
 }
 

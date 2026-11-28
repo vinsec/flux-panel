@@ -149,9 +149,9 @@ func TestMySQLIntegration(t *testing.T) {
 	})
 	t.Run("PermissionsAndLimiter", func(t *testing.T) {
 		f := setupDB(t)
-		node := f.seedNode("gost")
+		node := f.seedNode("kernel")
 		f.fakeNode(t, node)
-		tunnel := f.seedTunnel(node, "gost")
+		tunnel := f.seedTunnel(node, "kernel")
 		f.post(t, "/api/v1/speed-limit/create", M{"name": "limit", "speed": 8, "tunnelId": tunnel, "tunnelName": f.store().get("tunnel", tunnel)["name"]})
 		limit := f.store().one("SELECT * FROM speed_limit")
 		uid := f.seedUser()

@@ -24,7 +24,6 @@ export default function NodeModeSwitch({node,onComplete,onBusyChange}:{node:Swit
  const [message,setMessage]=useState('');
  const [loading,setLoading]=useState(false);
  const busy=!!job&&['queued','running','pending'].includes(job.status);
- const legacy=node.engine!=='kernel';
  const offline=node.connectionStatus!=='online';
  const names:Record<string,string>={queued:'已排队',pending:'等待节点确认',running:'正在切换',succeeded:'切换完成',failed:'切换失败，原模式保留',blocked:'切换异常，请先恢复节点'};
  function acceptJob(value:any) {
@@ -47,9 +46,9 @@ export default function NodeModeSwitch({node,onComplete,onBusyChange}:{node:Swit
  useEffect(()=>{
   const request=++generation.current;
   pendingId.current=null;setJob(null);setMessage('');setSupported(false);setStatusReady(false);
-  const mode=node.engine==='kernel'?(node.forwardingMode||'kernel'):'gost';
+  const mode=node.forwardingMode||'kernel';
   setCurrent(mode);setTarget(mode);
-  if(legacy||offline){setChecking(false);setReason(legacy?'旧 GOST 节点需先升级为统一 Agent':'节点离线，暂不能切换');return;}
+  if(offline){setChecking(false);setReason('节点离线，暂不能切换');return;}
   setChecking(true);setReason('正在检查切换条件');
   Network.post('/engine/capabilities',{nodeId:node.id}).then(r=>{
    if(request!==generation.current)return;
@@ -75,7 +74,7 @@ export default function NodeModeSwitch({node,onComplete,onBusyChange}:{node:Swit
   return()=>clearInterval(timer);
  },[busy,node.id]);
  async function submit(){
-  if(!supported||!statusReady||offline||legacy||busy||loading||job?.status==='blocked'||target===current)return;
+  if(!supported||!statusReady||offline||busy||loading||job?.status==='blocked'||target===current)return;
   const request=generation.current;
   setLoading(true);setMessage('');
   try{
@@ -87,12 +86,12 @@ export default function NodeModeSwitch({node,onComplete,onBusyChange}:{node:Swit
   }catch{if(request===generation.current)setMessage('请求结果未确认，正在查询；关闭窗口不会取消任务');}
   finally{if(request===generation.current)setLoading(false);}
  }
- const disabledReason=legacy?'旧 GOST 节点需先升级为统一 Agent':offline?'节点离线，暂不能切换':checking?'正在检查切换条件':job?.status==='blocked'?'节点切换异常，请先恢复':busy?'正在切换，请稍候':reason||(!statusReady?'无法确认切换状态，暂不能切换':'');
- const unavailable=legacy||offline||checking||!supported||!statusReady||busy||loading||job?.status==='blocked';
+ const disabledReason=offline?'节点离线，暂不能切换':checking?'正在检查切换条件':job?.status==='blocked'?'节点切换异常，请先恢复':busy?'正在切换，请稍候':reason||(!statusReady?'无法确认切换状态，暂不能切换':'');
+ const unavailable=offline||checking||!supported||!statusReady||busy||loading||job?.status==='blocked';
  return <section className="space-y-2">
   <div className="flex items-start gap-2">
    <Select label="转发模式" selectedKeys={[target]} disallowEmptySelection isDisabled={!!unavailable} onSelectionChange={keys=>setTarget(String(Array.from(keys)[0]))}>
-    <SelectItem key="kernel">原生 nftables</SelectItem><SelectItem key="gost">{legacy?'独立 GOST':'受管 GOST'}</SelectItem>
+    <SelectItem key="kernel">原生 nftables</SelectItem><SelectItem key="gost">受管 GOST</SelectItem>
    </Select>
    <Button className="mt-2 shrink-0" color="primary" isLoading={loading} isDisabled={!!unavailable||target===current} onPress={submit}>切换</Button>
   </div>

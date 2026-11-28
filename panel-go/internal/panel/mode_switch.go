@@ -44,6 +44,13 @@ func (p *Panel) switchMode(s store, c, b M, statusOnly bool) any {
 		if s.one("SELECT node_id FROM panel_pending_batch WHERE node_id=?", node) != nil {
 			fail("请等待规则协调完成后切换")
 		}
+		if target == "kernel" {
+			for _, f := range s.rows("SELECT f.id,f.engine_options FROM forward f JOIN tunnel t ON t.id=f.tunnel_id WHERE t.in_node_id=? AND f.engine_options IS NOT NULL", node) {
+				if options(str(f["engineOptions"]))["targetFamily"] == "ipv4" {
+					fail("请先修改或删除依赖 IPv6 转 IPv4 的转发规则，再切换到原生 nftables")
+				}
+			}
+		}
 		from := str(info["forwardingMode"])
 		if from == "" {
 			from = "kernel"

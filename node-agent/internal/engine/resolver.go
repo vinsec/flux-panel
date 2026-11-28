@@ -264,6 +264,9 @@ func (r *Resolver) Resolve(ctx context.Context, s Spec) (Spec, error) {
 	for _, l := range s.Listeners {
 		families[l.Family] = true
 	}
+	if s.ipv6ToIPv4() {
+		families = map[string]bool{"ipv4": true}
+	}
 	for _, p := range old.Targets {
 		if p.RetiredAt == 0 {
 			current[p.Origin+"/"+p.Family] = p

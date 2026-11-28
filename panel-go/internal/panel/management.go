@@ -195,21 +195,16 @@ func (p *Panel) nodeAPI(s store, c, b M, action string) any {
 		}
 		return r
 	case "create", "update":
-		engine := normalizeEngine(b["engine"])
+		requireUnifiedEngine(b["engine"])
 		backend := str(b["kernelBackend"])
-		if engine == "kernel" {
-			if backend != "" && backend != "nftables" {
-				fail("只支持 nftables 内核后端")
-			}
-			backend = "nftables"
-		} else if backend != "" {
-			fail("GOST 不接受 kernelBackend")
+		if backend != "" && backend != "nftables" {
+			fail("只支持 nftables 内核后端")
 		}
 		if num(b["portEnd"]) < num(b["portSta"]) {
 			fail("结束端口不能小于起始端口")
 		}
 		m := pick(b, "name ip serverIp portSta portEnd http tls socks")
-		m["engine"] = engine
+		m["engine"] = "kernel"
 		m["updatedTime"] = now()
 		if action == "create" {
 			m["kernelBackend"] = "nftables"
@@ -220,9 +215,6 @@ func (p *Panel) nodeAPI(s store, c, b M, action string) any {
 			if mode != "kernel" && mode != "gost" {
 				fail("invalid forwarding mode")
 			}
-			if engine != "kernel" && mode != "kernel" {
-				fail("旧 GOST 节点不接受统一 Agent 转发模式")
-			}
 			m["forwardingMode"] = mode
 			m["secret"] = randomHex(16)
 			defaults(m, M{"status": 0, "http": 0, "tls": 0, "socks": 0, "createdTime": now()})
@@ -230,11 +222,10 @@ func (p *Panel) nodeAPI(s store, c, b M, action string) any {
 			return "节点创建成功"
 		}
 		n := found(s.get("node", id), "节点不存在")
-		if normalizeEngine(n["engine"]) != engine {
-			fail("节点引擎不可原地切换，请新建节点后迁移")
-		}
-		if engine == "kernel" {
-			nativeNode(n)
+		requireUnifiedRecord(n)
+		nativeNode(n)
+		if b["forwardingMode"] != nil && str(b["forwardingMode"]) != str(n["forwardingMode"]) {
+			fail("请通过转发模式切换操作修改模式")
 		}
 		changed := false
 		for _, k := range []string{"http", "tls", "socks"} {
@@ -242,16 +233,13 @@ func (p *Panel) nodeAPI(s store, c, b M, action string) any {
 				changed = true
 			}
 		}
-		if changed && engine == "kernel" && (num(b["http"]) != 0 || num(b["tls"]) != 0 || num(b["socks"]) != 0) {
+		if changed && (num(b["http"]) != 0 || num(b["tls"]) != 0 || num(b["socks"]) != 0) {
 			p.requireCapability(num(id), "protocolBlocking")
-		}
-		if changed && engine == "gost" && num(n["status"]) == 1 {
-			p.commandOK(num(id), pick(b, "http tls socks"), "SetProtocol")
 		}
 		s.update("node", id, m)
 		s.exec("UPDATE tunnel SET in_ip=? WHERE in_node_id=?", b["ip"], id)
 		s.exec("UPDATE tunnel SET out_ip=? WHERE out_node_id=?", b["serverIp"], id)
-		if changed && engine == "kernel" {
+		if changed {
 			p.queueReconcile(num(id))
 		}
 		return "节点更新成功"
@@ -273,6 +261,8 @@ var hashPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 func (p *Panel) installCommand(s store, n M) string {
+	requireUnifiedRecord(n)
+	nativeNode(n)
 	panel := p.configValue(s, "ip")
 	if panel == "" {
 		fail("请先前往网站配置中设置ip")
@@ -284,12 +274,8 @@ func (p *Panel) installCommand(s store, n M) string {
 	if e != nil || (u.Scheme != "wss" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		fail("节点安装需要有效的 WSS/HTTPS 面板地址")
 	}
-	engine := normalizeEngine(n["engine"])
 	cfg := M{"addr": panel, "secret": n["secret"]}
-	if engine == "kernel" {
-		nativeNode(n)
-		defaults(cfg, M{"kernelBackend": "nftables", "apply": true, "helperSocket": "/run/flux-agent/kernel.sock", "useSessions": true, "statePath": "/var/lib/flux-agent/state.json", "intervalSeconds": 5, "forwardingMode": n["forwardingMode"]})
-	}
+	defaults(cfg, M{"kernelBackend": "nftables", "apply": true, "helperSocket": "/run/flux-agent/kernel.sock", "useSessions": true, "statePath": "/var/lib/flux-agent/state.json", "intervalSeconds": 5, "forwardingMode": n["forwardingMode"]})
 	baseURL, manifestSHA, installerSHA := strings.TrimRight(p.cfg.ReleaseBase, "/"), p.cfg.ManifestSHA, p.cfg.InstallerSHA
 	if baseURL == "" && manifestSHA == "" && installerSHA == "" {
 		if p.nodeRelease == nil {
@@ -300,16 +286,13 @@ func (p *Panel) installCommand(s store, n M) string {
 		baseURL = u.String()
 		manifestSHA = p.nodeRelease.manifestSHA
 		installerSHA = p.nodeRelease.installerSHA
-		if engine == "gost" && !p.nodeRelease.files["gost-linux-amd64"] {
-			fail("当前安装包不含旧版 GOST，请选择统一 Agent 或联系管理员")
-		}
 	} else {
 		base, e := url.Parse(baseURL)
 		if !hashPattern.MatchString(manifestSHA) || !hashPattern.MatchString(installerSHA) || e != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 			fail("自定义节点下载配置不完整，请联系面板管理员检查")
 		}
 	}
-	return "umask 077\nif [ \"$(id -u)\" != 0 ]; then echo '请使用 root 用户执行安装命令'; exit 1; fi\nif ! command -v curl >/dev/null; then\n  if command -v apt-get >/dev/null; then apt-get update && apt-get install -y curl ca-certificates\n  elif command -v dnf >/dev/null; then dnf install -y curl ca-certificates\n  elif command -v yum >/dev/null; then yum install -y curl ca-certificates\n  else echo '请先安装 curl 后重试'; exit 1; fi\nfi\nFLUX_SETUP=$(mktemp -d)\ntrap 'rm -rf -- \"$FLUX_SETUP\"' EXIT\ncurl --fail --location --proto '=https' --proto-redir '=https' " + quote(baseURL+"/install.sh") + " -o \"$FLUX_SETUP/install.sh\"\nprintf '%s  %s\\n' " + quote(strings.ToLower(installerSHA)) + " \"$FLUX_SETUP/install.sh\" | sha256sum --strict -c -\ncat > \"$FLUX_SETUP/config.json\" <<'FLUX_NODE_CONFIG'\n" + jsonText(cfg) + "\nFLUX_NODE_CONFIG\nbash \"$FLUX_SETUP/install.sh\" --engine " + engine + " --release-url " + quote(baseURL) + " --manifest-sha256 " + quote(strings.ToLower(manifestSHA)) + " --config \"$FLUX_SETUP/config.json\" --install-deps --enable-forwarding"
+	return "umask 077\nif [ \"$(id -u)\" != 0 ]; then echo '请使用 root 用户执行安装命令'; exit 1; fi\nif ! command -v curl >/dev/null; then\n  if command -v apt-get >/dev/null; then apt-get update && apt-get install -y curl ca-certificates\n  elif command -v dnf >/dev/null; then dnf install -y curl ca-certificates\n  elif command -v yum >/dev/null; then yum install -y curl ca-certificates\n  else echo '请先安装 curl 后重试'; exit 1; fi\nfi\nFLUX_SETUP=$(mktemp -d)\ntrap 'rm -rf -- \"$FLUX_SETUP\"' EXIT\ncurl --fail --location --proto '=https' --proto-redir '=https' " + quote(baseURL+"/install.sh") + " -o \"$FLUX_SETUP/install.sh\"\nprintf '%s  %s\\n' " + quote(strings.ToLower(installerSHA)) + " \"$FLUX_SETUP/install.sh\" | sha256sum --strict -c -\ncat > \"$FLUX_SETUP/config.json\" <<'FLUX_NODE_CONFIG'\n" + jsonText(cfg) + "\nFLUX_NODE_CONFIG\nbash \"$FLUX_SETUP/install.sh\" --engine kernel --release-url " + quote(baseURL) + " --manifest-sha256 " + quote(strings.ToLower(manifestSHA)) + " --config \"$FLUX_SETUP/config.json\" --install-deps --enable-forwarding"
 }
 func ipv4(s string) bool {
 	ip := net.ParseIP(s)

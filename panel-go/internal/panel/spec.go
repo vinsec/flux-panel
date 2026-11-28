@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -103,7 +104,10 @@ func options(text string) M {
 		fail("engine options exceed 32KiB")
 	}
 	o := decode([]byte(text))
-	allowed(o, "listeners targets selection dnsPolicy health egress bandwidth traffic protocolFilter")
+	allowed(o, "listeners targets targetFamily selection dnsPolicy health egress bandwidth traffic protocolFilter")
+	if v, ok := o["targetFamily"]; ok && v != "ipv4" {
+		fail("目标地址族必须为 ipv4")
+	}
 	if v, ok := o["protocolFilter"]; ok {
 		m := obj(v)
 		allowed(m, "http tls socks unknown")
@@ -244,7 +248,7 @@ func listeners(f, t, o M) []M {
 	} else {
 		for _, protocol := range []string{"tcp", "udp"} {
 			host := str(t[protocol+"ListenAddr"])
-			if host == "[::]" && normalizeEngine(t["engine"]) == "kernel" {
+			if host == "[::]" && o["targetFamily"] == nil && normalizeEngine(t["engine"]) == "kernel" {
 				all := true
 				for _, a := range strings.Split(str(f["remoteAddr"]), ",") {
 					if str(endpoint(strings.TrimSpace(a))["family"]) != "ipv4" {
@@ -279,6 +283,9 @@ func minimum(a, b int64) int64 {
 		return a
 	}
 	return min(a, b)
+}
+func hasIPv6Listener(listeners []M) bool {
+	return slices.ContainsFunc(listeners, func(l M) bool { return l["family"] == "ipv6" })
 }
 func (p *Panel) wireSpec(s store, f, t M, reconcile bool, snapshots ...*specSnapshot) M {
 	var snap *specSnapshot
@@ -372,6 +379,21 @@ func (p *Panel) wireSpec(s store, f, t M, reconcile bool, snapshots ...*specSnap
 		o["protocolFilter"] = pf
 	}
 	ls := listeners(f, t, o)
+	crossFamily := o["targetFamily"] == "ipv4"
+	if crossFamily {
+		if !hasIPv6Listener(ls) {
+			fail("IPv4 目标地址族选项需要 IPv6 监听")
+		}
+		for _, target := range targets {
+			if obj(target["endpoint"])["family"] == "ipv6" {
+				fail("请选择 IPv4 地址或有 A 记录的域名")
+			}
+		}
+		if str(n["forwardingMode"]) != "gost" {
+			fail("IPv6 入站转 IPv4 目标需要受管 GOST 模式")
+		}
+		p.requireCapability(node, "managedGostIPv6ToIPv4")
+	}
 	advanced := str(t["tcpListenAddr"]) == "[::]" || str(t["udpListenAddr"]) == "[::]" || len(o) > 0 || len(targets) > 1 || speed > 0 || str(f["interfaceName"]) != "" || str(t["tcpListenAddr"]) != str(t["udpListenAddr"])
 	for _, g := range []M{user, perm} {
 		if num(g["upBitsPerSecond"])+num(g["downBitsPerSecond"]) > 0 {
@@ -427,6 +449,9 @@ func (p *Panel) wireSpec(s store, f, t M, reconcile bool, snapshots ...*specSnap
 		p.requireCapability(node, "multiTarget")
 	}
 	d := M{"schemaVersion": 3, "listeners": ls, "targets": targets}
+	if crossFamily {
+		d["targetFamily"] = "ipv4"
+	}
 	selection := str(o["selection"])
 	if selection == "" {
 		selection = str(f["strategy"])

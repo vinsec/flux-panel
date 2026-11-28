@@ -56,7 +56,7 @@ func TestBundledNodeDownloadsArePinnedAndExcludeCredentials(t *testing.T) {
 	if response.StatusCode != 200 || !strings.Contains(string(body), "isolated installation") || !strings.Contains(response.Header.Get("Cache-Control"), "immutable") {
 		t.Fatal(response.Status, string(body))
 	}
-	for _, suffix := range []string{"private-node-config.json", "config.json", "../private-node-config.json", "%2e%2e%2fprivate-node-config.json", "..%2f..%2f.env", ""} {
+	for _, suffix := range []string{"gost-linux-amd64", "gost-linux-arm64", "gost-wss-evidence.json", "private-node-config.json", "config.json", "../private-node-config.json", "%2e%2e%2fprivate-node-config.json", "..%2f..%2f.env", ""} {
 		r, err := http.Get(base + suffix)
 		if err != nil {
 			t.Fatal(err)
@@ -119,18 +119,16 @@ func TestDefaultInstallCommandNeedsNoExternalReleaseConfiguration(t *testing.T) 
 	}
 	f.p.nodeRelease = pack
 	f.p.setConfig(f.store(), "ip", "wss://panel.example.test")
-	for _, engine := range []string{"kernel", "gost"} {
-		f.store().update("node", node, M{"engine": engine})
-		r := f.post(t, "/api/v1/node/install", M{"id": node})
-		if num(r["code"]) != 0 {
-			t.Fatal(r)
-		}
-		command := str(r["data"])
-		if !strings.Contains(command, "https://panel.example.test/node-install/"+pack.manifestSHA+"/install.sh") || !strings.Contains(command, pack.installerSHA) || !strings.Contains(command, "--engine "+engine) || !strings.Contains(command, "sha256sum --strict -c") {
-			t.Fatal("invalid pinned install command")
-		}
-		if engine == "kernel" && !strings.Contains(command, "--install-deps") {
-			t.Fatal("fresh nodes need dependency installation")
-		}
+	result := f.post(t, "/api/v1/node/install", M{"id": node})
+	command := str(result["data"])
+	if !strings.Contains(command, "https://panel.example.test/node-install/"+pack.manifestSHA+"/install.sh") ||
+		!strings.Contains(command, pack.installerSHA) || !strings.Contains(command, "--engine kernel") ||
+		!strings.Contains(command, "sha256sum --strict -c") || !strings.Contains(command, "--install-deps") {
+		t.Fatal("invalid pinned install command")
+	}
+	legacy := f.seedNode("gost")
+	_, rejected, _ := f.request(t, "/api/v1/node/install", M{"id": legacy}, f.token)
+	if num(rejected["code"]) == 0 || !strings.Contains(str(rejected["msg"]), "迁移") {
+		t.Fatal("standalone GOST installation was not explicitly refused")
 	}
 }

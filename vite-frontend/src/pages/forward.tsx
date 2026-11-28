@@ -542,7 +542,7 @@ export default function ForwardPage() {
 
       const addressCount = processedRemoteAddr.split(',').length;
       
-      const engineOptions=engineCapabilities?.engine==='kernel'?engineOptionsForSubmit(form.engineOptions,form.remoteAddr,form.inPort,engineCapabilities?.node?.capabilities?.features||{}):undefined;
+      const engineOptions=engineCapabilities?.engine==='kernel'?engineOptionsForSubmit(form.engineOptions,form.remoteAddr,form.inPort,engineCapabilities?.node?.capabilities?.features||{},engineCapabilities?.tcpListenAddr,engineCapabilities?.udpListenAddr):undefined;
       let res;
       if (isEdit) {
         // 更新时确保包含必要字段
@@ -1216,7 +1216,7 @@ export default function ForwardPage() {
                 size="sm"
                 isSelected={forward.serviceRunning}
                 onValueChange={() => handleServiceToggle(forward)}
-                isDisabled={forward.status !== 1 && forward.status !== 0}
+                isDisabled={(forward.status !== 1 && forward.status !== 0) || (forward.status === 0 && forward.engine !== 'kernel')}
               />
               <Chip 
                 color={statusDisplay.color as any} 
@@ -1302,6 +1302,7 @@ export default function ForwardPage() {
               variant="flat"
               color="primary"
               onPress={() => handleEdit(forward)}
+              isDisabled={forward.engine !== "kernel"}
               className="flex-1 min-h-8"
               startContent={
                 <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">

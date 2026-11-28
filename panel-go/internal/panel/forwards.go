@@ -1,10 +1,8 @@
 package panel
 
 import (
-	"context"
 	"fmt"
 	"strings"
-	"time"
 )
 
 func serviceName(s store, f M, snapshots ...*specSnapshot) (string, M) {
@@ -111,6 +109,10 @@ func (p *Panel) forwardAPI(s store, c, b M, action string) any {
 	if action == "diagnose" {
 		return p.diagnoseForward(s, f, t, b)
 	}
+	switch action {
+	case "create", "update", "resume":
+		requireUnifiedRecord(t)
+	}
 	return p.withPort(s, t, func(s store) any {
 		switch action {
 		case "create", "update":
@@ -134,9 +136,6 @@ func (p *Panel) forwardAPI(s store, c, b M, action string) any {
 			m := pick(b, "name tunnelId remoteAddr strategy interfaceName")
 			defaults(m, M{"strategy": "fifo"})
 			o := options(str(b["engineOptions"]))
-			if len(o) > 0 && normalizeEngine(t["engine"]) != "kernel" {
-				fail("高级引擎选项仅用于 kernel 节点")
-			}
 			if len(o) > 0 {
 				m["engineOptions"] = jsonText(o)
 			} else {
@@ -184,21 +183,11 @@ func (p *Panel) forwardAPI(s store, c, b M, action string) any {
 			m["outFlow"] = f["outFlow"]
 			m["inx"] = f["inx"]
 			changedTunnel := num(f["tunnelId"]) != num(t["id"])
+			if changedTunnel && o["targetFamily"] == "ipv4" {
+				p.wireSpec(s, m, t, false)
+			}
 			name, _ := serviceName(s, m)
 			p.quotaMode(s, num(t["inNodeId"]), name)
-			if normalizeEngine(t["engine"]) == "gost" {
-				defer func() {
-					if v := recover(); v != nil {
-						func() {
-							defer func() { recover() }()
-							ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-							defer cancel()
-							store{s.q, ctx}.update("forward", f["id"], M{"status": -1, "updatedTime": now()})
-						}()
-						panic(v)
-					}
-				}()
-			}
 			if changedTunnel {
 				p.removeRule(s, f)
 			}
